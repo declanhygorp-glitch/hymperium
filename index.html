@@ -507,6 +507,8 @@ input.ro{opacity:.75;cursor:not-allowed;border-style:dashed}
 .hchips{display:flex;flex-wrap:wrap;gap:6px}
 .hchips button{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card2);color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
 .hchips button.on{background:var(--brand-soft);border-color:var(--brand)}
+.rpmt td{vertical-align:middle}.rpmt tr.nosso td{background:var(--brand-soft)}.rpmt .up{color:#4ade80;font-weight:600}.rpmt .down{color:#f87171;font-weight:600}
+.pftabs button{font-size:14px;padding:8px 16px}
 .top nav .ns{display:none}
 
 @media (min-width:821px){.top .in{flex-wrap:nowrap}.top nav{flex-wrap:nowrap;white-space:nowrap}}
@@ -824,7 +826,7 @@ function makeDemoApi() {
     bruno: { password: "123456", role: "employee", empId: "e2" },
     carla: { password: "123456", role: "employee", empId: "e3" }
   };
-  let ytKey = ""; const profs = {}, pags = {}, gastosD = {}, dadosD = {}, hists = [], fechs = {}, metasD = {}, ytCfg = {};
+  let ytKey = ""; const profs = {}, pags = {}, gastosD = {}, dadosD = {}, rpmD = {}, hists = [], fechs = {}, metasD = {}, ytCfg = {};
   const yts = {
     y1: { url: "https://www.youtube.com/@manusita", title: "Manusita", empId: "e1", mgrId: "e2", channelId: "", uploads: "", thumb: "", check: null },
     y2: { url: "https://www.youtube.com/@manucortes", title: "Manu Cortes", empId: "e1", mgrId: "e2", channelId: "", uploads: "", thumb: "", check: null },
@@ -961,6 +963,9 @@ function makeDemoApi() {
     async delGasto(id) { delete gastosD[id]; },
     async getDados(id) { return dadosD[id] ? { ...dadosD[id] } : null; },
     async saveDados(id, d) { dadosD[id] = { ...d }; },
+    async listRpm() { return Object.values(rpmD).map(x => ({ ...x })); },
+    async saveRpm(date, d) { rpmD[date] = { ...d, date }; },
+    async delRpm(date) { delete rpmD[date]; },
     async listHist(mgrId) { return hists.filter(h => !mgrId || h.mgrId === mgrId).map(h => ({ ...h })); },
     async listFech() { return Object.entries(fechs).map(([id, f]) => ({ id, ...f })); },
     async setFech(m, d) { fechs[m] = { ...d }; },
@@ -1264,6 +1269,9 @@ async function makeFirebaseApi(cfg) {
     async delGasto(id) { await FS.deleteDoc(D("gastos", id)); },
     async getDados(id) { const d = await FS.getDoc(D("dados", id)); return d.exists() ? d.data() : null; },
     async saveDados(id, d) { await FS.setDoc(D("dados", id), d); },
+    async listRpm() { const q = await FS.getDocs(C("rpm")); return q.docs.map(x => ({ ...x.data(), date: x.id })); },
+    async saveRpm(date, d) { await FS.setDoc(D("rpm", date), { ...d, date }); },
+    async delRpm(date) { await FS.deleteDoc(D("rpm", date)); },
     async listHist(mgrId) {
       const q = mgrId ? FS.query(C("historico"), FS.where("mgrId", "==", mgrId)) : FS.query(C("historico"), FS.orderBy("at", "desc"), FS.limit(600));
       return (await FS.getDocs(q)).docs.map(d => ({ id: d.id, ...d.data() })); },
@@ -1555,6 +1563,7 @@ function verPrint(p) {
   d.showModal ? d.showModal() : d.setAttribute("open", "");
 }
 async function viewPerfil() {
+  if (S.pfTab === "rpm" && podeRpm()) return viewRpm();
   const admin = S.user.role === "admin", k = profKey(), P = S.prof || {};
   const [pags, emps, D] = await Promise.all([admin ? [] : api.listPagamentos(S.user.empId).catch(e => { console.warn(e); return []; }), [], admin ? null : api.getDados(S.user.empId).catch(() => null)]);
   pags.sort((a, b) => (b.mes || "").localeCompare(a.mes || "") || (b.data || "").localeCompare(a.data || ""));
@@ -1567,7 +1576,7 @@ async function viewPerfil() {
         <div class="muted">${esc(p.servico || "Serviço")}</div>
         <small>Pix para <b>${esc(p.pixNome || "—")}</b>${p.data ? ` · pago em ${fmtDate(p.data)}` : ""}</small>
         ${admin ? `<div class="row" style="margin-top:6px;gap:6px"><button class="btn sm" data-act="pagEdit" data-id="${esc(p.id)}">Editar</button><button class="btn sm ghost danger" data-act="pagDel" data-id="${esc(p.id)}">Excluir</button></div>` : ""}</div></div>`;
-  $("#main").innerHTML = `<div class="perfil">
+  $("#main").innerHTML = pfTabs() + `<div class="perfil">
     <div class="card sec pf-head">${avatar(P, S.user.name, "big")}
       <div><h2>${esc(S.user.name)}</h2><div class="muted">${admin ? "Administrador" : S.user.isManager ? "Gerente" : "Funcionário"}</div>
         <div class="row" style="margin-top:10px;gap:8px"><button class="btn sm" data-act="pfFoto">📷 ${P.photo ? "Trocar foto" : "Colocar foto"}</button>${P.photo ? `<button class="btn sm ghost danger" data-act="pfFotoTira">Remover</button>` : ""}
@@ -1658,7 +1667,7 @@ function histLink(old, l) {
    então quem salva vê na hora. Outras pessoas veem a mudança em até CACHE_MS. */
 const CACHE_MS = 5 * 60e3;
 const CACHE_READS = ["listEmployees", "listLinks", "listMgrLinks", "getEarnings", "myLinks", "listTeam", "getEmployee",
-  "mgrEarnings", "listYt", "getYtKey", "getProfile", "listGastos", "myBonus", "mgrBonus", "getDados", "listHist",
+  "mgrEarnings", "listYt", "getYtKey", "getProfile", "listGastos", "myBonus", "mgrBonus", "getDados", "listRpm", "listHist",
   "listFech", "listMetas", "getMeta", "getYtCfg", "listPagamentos", "getTaken", "myPayouts"];
 const CACHE_ONLY = { saveYt: ["listYt"], delYt: ["listYt"], addHist: ["listHist"], setYtCfg: ["getYtCfg"], setYtKey: ["getYtKey"] };
 const CACHE_SKIP = ["needsSetup", "setupAdmin", "signIn", "signOut", "changePassword", "finishFirstPassword"];
@@ -2208,6 +2217,105 @@ function mkpiInfo(k) {
       <div class="ktot"><span>Total</span><b>${brl(sum(gs, x => x.valorCents))}</b></div>` : `<div class="empty">Nenhum bônus no período.</div>`); }
   if (k === "luc") return kpiModal("Seu lucro dia a dia", lucroGrafico(P.earn, P.mb, x => x.empId === me ? x.shareCents : (x.mgrShareCents || 0)));
 }
+
+/* ========================= RPM por país (listas que o admin importa de planilhas) ========================= */
+const RPM_FLAGS = { "Estados Unidos": "US", "Itália": "IT", "Alemanha": "DE", "México": "MX", "Reino Unido": "GB", "Brasil": "BR", "Argentina": "AR", "Polônia": "PL", "Austrália": "AU",
+  "Emirados Árabes Unidos": "AE", "Espanha": "ES", "Arábia Saudita": "SA", "Filipinas": "PH", "Áustria": "AT", "Países Baixos": "NL", "Colômbia": "CO", "Peru": "PE", "Chile": "CL",
+  "Canadá": "CA", "Suíça": "CH", "Romênia": "RO", "Índia": "IN", "Suécia": "SE", "Malásia": "MY", "África do Sul": "ZA", "Hungria": "HU", "Bélgica": "BE", "Turquia": "TR",
+  "Dinamarca": "DK", "Equador": "EC", "Hong Kong": "HK", "Noruega": "NO", "França": "FR", "República Dominicana": "DO", "Singapura": "SG", "Costa Rica": "CR", "Uruguai": "UY",
+  "Azerbaijão": "AZ", "Porto Rico": "PR", "Portugal": "PT", "Albânia": "AL", "Irlanda": "IE", "Paraguai": "PY", "Honduras": "HN", "Guatemala": "GT", "Panamá": "PA", "Sérvia": "RS",
+  "Finlândia": "FI", "Venezuela": "VE", "Nova Zelândia": "NZ", "Kuwait": "KW", "Croácia": "HR", "Iraque": "IQ", "El Salvador": "SV", "Indonésia": "ID", "Grécia": "GR",
+  "Paquistão": "PK", "Tchéquia": "CZ", "Marrocos": "MA", "Japão": "JP", "Tailândia": "TH", "Israel": "IL", "Bósnia e Herzegovina": "BA", "Lituânia": "LT", "Mongólia": "MN",
+  "Eslováquia": "SK", "Bulgária": "BG", "Kosovo": "XK", "Omã": "OM", "Quênia": "KE", "Bolívia": "BO", "Jordânia": "JO", "Catar": "QA", "Geórgia": "GE", "Ilhas Maurício": "MU",
+  "Líbano": "LB", "Argélia": "DZ", "Bahrein": "BH", "Moldávia": "MD", "Nicarágua": "NI", "Vietnã": "VN", "Bangladesh": "BD", "Taiwan": "TW", "Estônia": "EE",
+  "Trindade e Tobago": "TT", "Jamaica": "JM", "Luxemburgo": "LU", "Nigéria": "NG", "Chipre": "CY", "Tunísia": "TN", "Uzbequistão": "UZ", "Ucrânia": "UA", "Egito": "EG",
+  "Camboja": "KH", "Namíbia": "NA", "Nepal": "NP", "Coreia do Sul": "KR", "Eslovênia": "SI", "Macedônia do Norte": "MK", "Letônia": "LV", "Palestina": "PS", "Guiana": "GY",
+  "Macau": "MO", "Angola": "AO", "Líbia": "LY", "Rússia": "RU", "China": "CN", "Islândia": "IS", "Malta": "MT", "Montenegro": "ME", "Cazaquistão": "KZ", "Armênia": "AM",
+  "Zâmbia": "ZM", "Guernsey": "GG", "Maldivas": "MV", "Brunei": "BN", "Uganda": "UG", "Samoa Americana": "AS", "Barbados": "BB", "Gana": "GH", "Ilhas Virgens Americanas": "VI", "Tanzânia": "TZ", "Guam": "GU", "Zimbábue": "ZW", "Sri Lanka": "LK", "Butão": "BT", "Quirguistão": "KG", "Bahamas": "BS", "Belize": "BZ", "Gibraltar": "GI", "Suriname": "SR", "Botsuana": "BW", "Seychelles": "SC", "Etiópia": "ET", "Belarus": "BY", "Mauritânia": "MR", "Síria": "SY", "Myanmar": "MM", "Jersey": "JE", "Ilha de Man": "IM", "São Cristóvão e Névis": "KN", "Fiji": "FJ", "Curaçao": "CW", "Moçambique": "MZ", "Costa do Marfim": "CI", "Camarões": "CM", "Gabão": "GA", "República Democrática do Congo": "CD", "Ilha da Reunião": "RE", "Nova Caledônia": "NC", "San Marino": "SM", "Madagascar": "MG", "Turks e Caicos": "TC", "Ruanda": "RW", "Senegal": "SN", "Groenlândia": "GL", "Ilhas Cook": "CK", "Mayotte": "YT", "Iêmen": "YE", "Saara Ocidental": "EH", "Vanuatu": "VU", "Ilhas Faroé": "FO", "Benin": "BJ", "Santa Lúcia": "LC", "São Vicente e Granadinas": "VC", "Guadalupe": "GP", "Afeganistão": "AF", "Malawi": "MW", "Lesoto": "LS", "Cabo Verde": "CV", "Laos": "LA", "Ilhas Salomão": "SB", "Somália": "SO", "Togo": "TG", "Dominica": "DM", "Guiné-Bissau": "GW", "Congo": "CG", "Papua-Nova Guiné": "PG", "Essuatíni": "SZ", "Libéria": "LR", "São Tomé e Príncipe": "ST", "Guiné": "GN", "Níger": "NE", "Mali": "ML", "Andorra": "AD", "Antígua e Barbuda": "AG", "Burkina Faso": "BF", "Estados Federados da Micronésia": "FM", "Granada": "GD", "Guiné Equatorial": "GQ", "Martinica": "MQ", "Países Baixos Caribenhos": "BQ", "Polinésia Francesa": "PF", "Quiribati": "KI", "Serra Leoa": "SL", "Sudão": "SD", "Tajiquistão": "TJ", "Timor-Leste": "TL", "Turcomenistão": "TM", "Aruba": "AW", "Haiti": "HT", "Liechtenstein": "LI", "Ilhas Cayman": "KY", "Guiana Francesa": "GF", "Ilhas Marshall": "MH", "Saint-Martin": "MF", "Sint Maarten": "SX", "Nauru": "NR", "Chade": "TD", "Gâmbia": "GM", "Sudão do Sul": "SS", "Tonga": "TO" };
+/* países ligados aos idiomas dos nossos links (Mapa de links) */
+const RPM_IDIOMA = { "Alemanha": "de", "Áustria": "de", "Suíça": "de", "Itália": "it", "Brasil": "pt", "Portugal": "pt", "Polônia": "pl", "França": "fr", "Bélgica": "fr",
+  "Estados Unidos": "en", "Reino Unido": "en", "Canadá": "en", "Austrália": "en", "Irlanda": "en", "Nova Zelândia": "en", "Espanha": "es", "México": "es", "Argentina": "es", "Colômbia": "es", "Chile": "es", "Peru": "es" };
+const bandeira = p => { const c = RPM_FLAGS[p]; return c ? String.fromCodePoint(...[...c].map(ch => 127397 + ch.charCodeAt(0))) : "🌐"; };
+const usd = v => "US$ " + (v || 0).toFixed(2).replace(".", ",");
+/* lê CSV (vírgula, ponto e vírgula ou tab) com País e RPM */
+function rpmParseCsv(txt) {
+  const linhas = String(txt).replace(/\r/g, "").split("\n").filter(l => l.trim());
+  const sep = (linhas[0] || "").includes("\t") ? "\t" : ((linhas[0] || "").split(";").length > (linhas[0] || "").split(",").length ? ";" : ",");
+  const cell = l => { const out = []; let cur = "", q = false; for (let i = 0; i < l.length; i++) { const c = l[i];
+    if (c === '"') { if (q && l[i + 1] === '"') { cur += '"'; i++; } else q = !q; } else if (c === sep && !q) { out.push(cur); cur = ""; } else cur += c; } out.push(cur); return out.map(x => x.trim()); };
+  const rows = [];
+  for (const l of linhas) { const [p, v] = cell(l); if (!p || /^pa[ií]s$/i.test(p)) continue;
+    const n = parseFloat(String(v || "").replace(/[^\d,.-]/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+    if (!isNaN(n)) rows.push({ pais: p.trim(), rpm: Math.round(n * 100) / 100 }); }
+  return rows;
+}
+function rpmCsvUrl(link) {
+  const m = String(link).match(/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/); if (!m) return null;
+  const g = String(link).match(/[#&?]gid=(\d+)/);
+  return `https://docs.google.com/spreadsheets/d/${m[1]}/gviz/tq?tqx=out:csv${g ? "&gid=" + g[1] : ""}`;
+}
+async function rpmImportar() {
+  const ok = await openForm({ title: "Importar lista de RPM", submitLabel: "Importar",
+    text: "Cole o link da planilha do Google (precisa estar compartilhada com “qualquer pessoa com o link”) ou escolha um arquivo .csv baixado dela. Se já existir lista nesse dia, ela é trocada pela nova.",
+    fields: [{ name: "date", label: "Dia da lista", type: "date", value: addDays(today(), -1) },
+      { name: "link", label: "Link da planilha (opcional se for mandar arquivo)", value: "", required: false, attrs: `placeholder="https://docs.google.com/spreadsheets/d/…"` },
+      { name: "arq", label: "Arquivo .csv (opcional)", type: "html", html: `<label>Arquivo .csv (opcional)<input type="file" accept=".csv,.txt,text/csv" data-rpmfile style="display:block;margin-top:5px"></label>` }],
+    onSubmit: async d => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) throw new Error("Escolha o dia da lista.");
+      let txt = "", fonte = "";
+      const f = $("dialog [data-rpmfile]") || {};
+      if (f.files && f.files[0]) { txt = await f.files[0].text(); fonte = f.files[0].name; }
+      else if (d.link.trim()) { const u = rpmCsvUrl(d.link.trim()); if (!u) throw new Error("Esse link não parece de uma planilha do Google.");
+        const r = await fetch(u); if (!r.ok) throw new Error("Não consegui abrir a planilha. Confira se ela está compartilhada com “qualquer pessoa com o link”.");
+        txt = await r.text(); fonte = d.link.trim(); if (/^\s*</.test(txt)) throw new Error("A planilha não está pública. Compartilhe com “qualquer pessoa com o link” e tente de novo."); }
+      else throw new Error("Cole o link da planilha ou escolha o arquivo.");
+      const rows = rpmParseCsv(txt); if (rows.length < 3) throw new Error("Não achei a lista de países e RPM nessa planilha.");
+      await api.saveRpm(d.date, { date: d.date, rows, fonte: fonte.slice(0, 300), by: S.user.name, at: Date.now() });
+      hist(`Importou a lista de RPM de ${fmtDate(d.date)} (${rows.length} países)`, { tipo: "yt", mgrId: "" });
+      S.rpmDia = d.date; S.rpmMsg = rows.length;
+    } });
+  if (ok) { toast(`Lista importada: ${S.rpmMsg} países.`); viewRpm(); }
+}
+async function viewRpm() {
+  const admin = S.user.role === "admin";
+  const listas = (await api.listRpm().catch(e => { console.warn(e); return []; })).sort((a, b) => b.date.localeCompare(a.date));
+  S.rpmListas = listas;
+  if (!listas.length) { $("#main").innerHTML = pfTabs() + `<div class="row between"><h2>🌎 RPM por país</h2>${admin ? `<button class="btn primary" data-act="rpmImp">+ Importar lista</button>` : ""}</div>
+    <div class="card sec empty">${admin ? "Nenhuma lista ainda. Clique em “+ Importar lista” e cole o link da planilha." : "O administrador ainda não importou nenhuma lista."}</div>`; return; }
+  const L = listas.find(x => x.date === S.rpmDia) || listas[0], ant = listas.find(x => x.date < L.date);
+  const antDe = Object.fromEntries((ant ? ant.rows : []).map(r => [r.pais, r.rpm]));
+  const q = norm(S.rpmQ || ""), so = S.rpmSo || "";
+  let rows = [...L.rows].sort((a, b) => b.rpm - a.rpm).map((r, i) => ({ ...r, pos: i + 1, ant: antDe[r.pais], lang: RPM_IDIOMA[r.pais] }));
+  const media = rows.length ? sum(rows, r => r.rpm) / rows.length : 0, max = rows[0];
+  /* idiomas dos nossos links: média dos países de cada idioma */
+  const porIdioma = {}; for (const r of rows) if (r.lang) (porIdioma[r.lang] || (porIdioma[r.lang] = [])).push(r);
+  const idiomas = Object.entries(porIdioma).map(([k, rs]) => ({ k, m: sum(rs, r => r.rpm) / rs.length, rs })).sort((a, b) => b.m - a.m);
+  if (q) rows = rows.filter(r => norm(r.pais).includes(q));
+  if (so === "top") rows = rows.slice(0, 20); else if (so === "nossos") rows = rows.filter(r => r.lang);
+  const mx = Math.max(1, ...L.rows.map(r => r.rpm));
+  const delta = r => { if (r.ant == null) return `<span class="muted">novo</span>`; const d = (r.rpm - r.ant) / r.ant * 100;
+    return `<span class="${d >= 0 ? "up" : "down"}">${d >= 0 ? "▲" : "▼"} ${Math.abs(d).toFixed(1).replace(".", ",")}%</span>`; };
+  $("#main").innerHTML = pfTabs() + `<div class="row between"><h2>🌎 RPM por país</h2><div class="row" style="gap:8px">
+      <select data-rpmdia>${listas.map(x => `<option value="${x.date}" ${x.date === L.date ? "selected" : ""}>${fmtDateDow(x.date)}${x === listas[0] ? " · mais recente" : ""}</option>`).join("")}</select>
+      ${admin ? `<button class="btn primary" data-act="rpmImp">+ Importar lista</button>` : ""}</div></div>
+    <p class="muted" style="margin:4px 0 12px">Quanto cada país paga por mil views (em dólar). Quanto maior o RPM, mais compensa. ${ant ? `A seta compara com ${fmtDate(ant.date)}.` : ""}</p>
+    <div class="grid kpis mgrk"><div class="card kpi k-green"><div class="lbl">Maior RPM</div><div class="val">${bandeira(max.pais)} ${usd(max.rpm)}</div><small>${esc(max.pais)}</small></div>
+      <div class="card kpi"><div class="lbl">Média dos países</div><div class="val">${usd(media)}</div><small>${L.rows.length} países na lista</small></div>
+      <div class="card kpi k-lucro"><div class="lbl">Melhor idioma dos nossos links</div><div class="val">${idiomas[0] ? `${(MP_LANGS[idiomas[0].k] || ["", idiomas[0].k])[1]}` : "—"}</div><small>${idiomas[0] ? `média ${usd(idiomas[0].m)} · ${idiomas[0].rs.map(r => esc(r.pais)).join(", ")}` : ""}</small></div></div>
+    ${idiomas.length ? `<div class="card sec"><h3>🔗 Idiomas dos nossos links</h3><div class="kbars" style="margin-top:10px">${idiomas.map(x => `<div class="kb"><div class="kbt"><span>${esc((MP_LANGS[x.k] || ["", x.k])[1])} <small class="muted">${x.rs.map(r => bandeira(r.pais)).join(" ")}</small></span><b>${usd(x.m)}</b></div>
+      <div class="kbb"><i style="width:${x.m * 100 / mx}%"></i></div><small>${x.rs.map(r => `${esc(r.pais)} ${usd(r.rpm)}`).join(" · ")}</small></div>`).join("")}</div></div>` : ""}
+    <div class="card sec"><div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px"><input type="search" data-rpmq placeholder="Buscar país…" value="${esc(S.rpmQ || "")}" style="max-width:240px">
+      <div class="hchips">${[["", "Todos"], ["top", "🏆 Top 20"], ["nossos", "🔗 Idiomas dos nossos links"]].map(([k, l]) => `<button type="button" class="${so === k ? "on" : ""}" data-act="rpmSo" data-k="${k}">${l}</button>`).join("")}</div></div>
+      <div class="tblwrap"><table class="rpmt"><thead><tr><th>#</th><th>País</th><th class="num">RPM</th><th class="num">vs dia anterior</th><th style="width:30%"></th></tr></thead><tbody>
+      ${rows.map(r => `<tr${r.lang ? ` class="nosso"` : ""}><td class="muted">${r.pos}º</td><td>${bandeira(r.pais)} ${esc(r.pais)}${r.lang ? ` <span class="tag">${esc((MP_LANGS[r.lang] || ["", r.lang])[1])}</span>` : ""}</td>
+        <td class="num"><b>${usd(r.rpm)}</b></td><td class="num">${delta(r)}</td><td><div class="kbb"><i style="width:${r.rpm * 100 / mx}%"></i></div></td></tr>`).join("") || `<tr><td colspan="5" class="muted">Nenhum país com esse filtro.</td></tr>`}</tbody></table></div>
+      <p class="muted" style="font-size:12px;margin:10px 0 0">Lista de ${fmtDate(L.date)} · importada por ${esc(L.by || "")}${L.at ? " em " + new Date(L.at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : ""}.
+        ${admin ? `<a href="#" data-act="rpmDel" data-d="${L.date}" style="color:#f87171">Apagar esta lista</a>` : ""}</p></div>`;
+  const sel = $("[data-rpmdia]"); if (sel) sel.onchange = () => { S.rpmDia = sel.value; viewRpm(); };
+  const qi = $("[data-rpmq]"); if (qi) qi.oninput = () => { S.rpmQ = qi.value; clearTimeout(S.rpmT); S.rpmT = setTimeout(() => viewRpm().then(() => { const x = $("[data-rpmq]"); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }), 200); };
+}
+const podeRpm = () => S.user && (S.user.role === "admin" || S.user.isManager);
+const pfTabs = () => podeRpm() ? `<div class="hchips pftabs" style="margin-bottom:14px">${[["", "👤 Meu perfil"], ["rpm", "🌎 RPM de hoje"]].map(([k, l]) => `<button type="button" class="${(S.pfTab || "") === k ? "on" : ""}" data-act="pfTab" data-t="${k}">${l}</button>`).join("")}</div>` : "";
 
 /* ========================= render ========================= */
 function render() {
@@ -3691,6 +3799,10 @@ const ACT = {
       onSubmit: async () => { await api.setFech(m, { fechado: false, at: Date.now(), who: S.user.name }); hist(`Reabriu o mês ${fmtMes(m)}`, { tipo: "mes", mgrId: "" }); } });
     if (ok) { toast(`${fmtMes(m)} reaberto.`); await fechCarregar(true); viewPag(); } },
   histTipo(el) { S.histTipo = el.dataset.t; viewHist(); },
+  pfTab(el) { S.pfTab = el.dataset.t; viewPerfil(); },
+  rpmImp() { rpmImportar(); },
+  rpmSo(el) { S.rpmSo = el.dataset.k; viewRpm(); },
+  async rpmDel(el) { const d = el.dataset.d; const ok = await openForm({ title: "Apagar lista?", text: `Apagar a lista de RPM de ${fmtDate(d)}?`, submitLabel: "Apagar", onSubmit: () => api.delRpm(d) }); if (!ok) return; hist(`Apagou a lista de RPM de ${fmtDate(d)}`, { tipo: "yt", mgrId: "" }); if (S.rpmDia === d) S.rpmDia = ""; toast("Lista apagada."); viewRpm(); },
   metaSet(el) { metaForm(el.dataset.u, el.dataset.n, +el.dataset.c || 0).then(ok => { if (ok) { toast("Meta salva."); render(); } }); },
   async avisoCfg() {
     const cfg = await api.getYtCfg().catch(() => ({}));
