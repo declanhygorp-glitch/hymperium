@@ -1393,14 +1393,28 @@ const pname = (name, color, bold) => { const c = safeColor(color);
   return `<span class="pname${c ? " has" : ""}${bold ? " b" : ""}"${c ? ` style="--pc:${c}"` : ""}>${esc(name || "")}</span>`; };
 const empTag = e => e ? pname(e.name, e.color) : "";
 const iconImg = (src, cls = "chi") => src ? `<img class="${cls}" src="${esc(src)}" alt="">` : "";
+/* canais do YouTube cadastrados: foto certa de cada canal e os vários canais que usam o mesmo link */
+const YTC = { byName: new Map(), byLink: new Map() };
+const ykk = x => norm(x || "").replace(/[^a-z0-9]/g, "");
+async function ytcLoad() {
+  try { if (!S.user) return; const admin = S.user.role === "admin";
+    const ys = await api.listYt(admin ? null : S.user.empId); YTC.byName.clear(); YTC.byLink.clear();
+    for (const y of ys || []) { if (y.fallen) continue; if (y.thumb) YTC.byName.set(ykk(y.title), y.thumb);
+      if (y.linkId) { if (!YTC.byLink.has(y.linkId)) YTC.byLink.set(y.linkId, []); YTC.byLink.get(y.linkId).push(y); } }
+  } catch (e) { console.warn("ytc", e); }
+}
+const ytFoto = (name, icon) => YTC.byName.get(ykk(name)) || icon;
+/* outros canais (cadastrados no YouTube) que usam o mesmo link, além do canal principal e dos reaproveitados */
+const ytExtras = l => { if (!l || !l.id) return []; const vistos = new Set([ykk(l.channel), ...sibsOf(l).map(x => ykk(x.channel))]), out = [];
+  for (const y of YTC.byLink.get(l.id) || []) { const k = ykk(y.title); if (!k || vistos.has(k)) continue; vistos.add(k); out.push(y); } return out; };
 /* balão do canal pintado com a cor do funcionário dono */
 const chPill = (channel, icon, color) => { const c = safeColor(color);
-  return `<span class="tag ch${c ? " has" : ""}"${c ? ` style="--pc:${c}"` : ""}>${iconImg(icon)}${esc(channel)}</span>`; };
+  return `<span class="tag ch${c ? " has" : ""}"${c ? ` style="--pc:${c}"` : ""}>${iconImg(ytFoto(channel, icon))}${esc(channel)}</span>`; };
 /* links "reaproveitados": mesmo Social Network usado em outro canal (sameAs = id do link original). O valor entra só no original. */
 const REG = new Map();
 const regLinks = arr => { for (const l of arr || []) if (l && l.id) REG.set(l.id, l); };
 const sibsOf = l => l && l.id ? [...REG.values()].filter(x => x.sameAs === l.id && x.active !== false && x.empId === l.empId) : [];
-const sibPills = (l, color) => sibsOf(l).filter(x => x.channel).map(x => " " + chPill(x.channel, x.icon, color)).join("");
+const sibPills = (l, color) => sibsOf(l).filter(x => x.channel).map(x => " " + chPill(x.channel, x.icon, color)).join("") + ytExtras(l).map(y => " " + chPill(y.title, y.thumb, color)).join("");
 const chTag = (l, color) => { if (!l || !l.channel) return ""; const c = color != null ? color : ((typeof empById === "function" && empById(l.empId)) || {}).color;
   return chPill(l.channel, l.icon, c) + (l.sameAs ? "" : sibPills(l, c)); };
 /* canal que caiu: o link fica parado (sem uso, livre) e o dinheiro que ele já ganhou fica no "cofrinho" do funcionário */
@@ -2347,7 +2361,7 @@ function render() {
   avisoRender(); fitTop(); if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitTop);
   if ((admin || S.user.isManager) && !S.mpxLoaded) { S.mpxLoaded = true; mpExtraLoad(); }
   if ((admin || S.user.isManager) && !S.avisoTimer) { S.avisoTimer = setInterval(() => avisoPost(), 20 * 60e3); setTimeout(() => avisoPost(), 4000); }
-  ({ painel: viewPainel, lancar: viewLancar, equipe: viewEquipe, meus: viewMeus, time: viewTime, cofre: viewCofre, perfil: viewPerfil, pag: viewPag, hist: viewHist, yt: viewYt, ytv: viewYtv, mapa: viewMapa })[S.view]().then(() => {
+  ytcLoad().then(() => ({ painel: viewPainel, lancar: viewLancar, equipe: viewEquipe, meus: viewMeus, time: viewTime, cofre: viewCofre, perfil: viewPerfil, pag: viewPag, hist: viewHist, yt: viewYt, ytv: viewYtv, mapa: viewMapa })[S.view]()).then(() => {
     const m = $("#main"); if (!m) return; animateNums(m); setTimeout(() => m.classList.remove("enter"), 1300);
     if (!S.fallChecked && (S.user.role === "admin" || S.user.isManager)) { S.fallChecked = true; autoFall().then(n => { if (n) render(); fallAlert(); }); }
   }).catch(e => {
@@ -2752,7 +2766,7 @@ async function viewMeus() {
   S.myTeam = S.user.isManager ? team : S.myTeam; const teamPpl = team;
   const teamColor = id => (team.find(t => t.empId === id) || {}).color || "";
   regLinks([...links.map(l => ({ ...l, empId: me })), ...mls]);
-  const chans = l => l ? [l.channel || l.name, ...sibsOf(l).map(x => x.channel).filter(Boolean)].join(" + ") : "";
+  const chans = l => l ? [l.channel || l.name, ...sibsOf(l).map(x => x.channel).filter(Boolean), ...ytExtras(l).map(y => y.title)].join(" + ") : "";
   /* showTax: o admin liberou para este gerente ver o total bruto e os impostos/sócios */
   const showTax = false, fatOf = x => netCentsOf(x); /* gerente não vê impostos/sócios nem a parte do administrador */
   const earn = mEarn.filter(x => x.date >= S.start && x.date <= S.end), fat = {};
@@ -2766,7 +2780,7 @@ async function viewMeus() {
   }
   for (const l of links) if (l.active !== false && !l.sameAs && per[l.id] == null) per[l.id] = 0;
   const dias = Object.keys(byDay).length;
-  const ic = l => `<div class="ic">${l && l.icon ? iconImg(l.icon, "") : esc(((l && l.name) || "#").trim().charAt(0).toUpperCase())}</div>`;
+  const ic = l => { const f = l && ytFoto(l.channel, l.icon); return `<div class="ic">${f ? iconImg(f, "") : esc(((l && l.name) || "#").trim().charAt(0).toUpperCase())}</div>`; };
   /* canal caiu (ou link excluído): o que ele rendeu vai para o cofrinho */
   const caiu = l => !l || !!l.fallen;
   const ownE = Object.entries(per).sort((a, b) => b[1] - a[1]), teamE = Object.entries(perTeam).sort((a, b) => b[1] - a[1]);
@@ -2778,7 +2792,7 @@ async function viewMeus() {
   const cofTot = sum(cofOwn, e => e[1]) + sum(cofTeam, e => e[1]);
   const cofrinho = cofOwn.length || cofTeam.length ? `<a href="#" class="cofre-link" data-act="nav" data-v="cofre">🐷 Cofrinho: <b>${brl(cofTot)}</b> de ${cofOwn.length + cofTeam.length} ${cofOwn.length + cofTeam.length === 1 ? "canal que caiu" : "canais que caíram"} · ver →</a>` : "";
   const label = x => { const l = x.team ? tm(x.linkId) : own(x.linkId);
-    return `${esc(l ? l.name : "link excluído")} ${l && l.channel ? chPill(l.channel, l.icon, x.team ? teamColor(l.empId) : (meDoc && meDoc.color)) : ""}${l && l.fallen ? ` <span class="muted" title="canal caiu · está no cofrinho">🐷</span>` : ""}${x.team && l ? ` <small>· equipe: ${pname(l.empName, teamColor(l.empId))}</small>` : ""}`; };
+    return `${esc(l ? l.name : "link excluído")} ${l && l.channel ? chPill(l.channel, l.icon, x.team ? teamColor(l.empId) : (meDoc && meDoc.color)) + sibPills(l, x.team ? teamColor(l.empId) : (meDoc && meDoc.color)) : ""}${l && l.fallen ? ` <span class="muted" title="canal caiu · está no cofrinho">🐷</span>` : ""}${x.team && l ? ` <small>· equipe: ${pname(l.empName, teamColor(l.empId))}</small>` : ""}`; };
   const dayRows = Object.keys(byDay).sort().reverse().map(d => {
     const items = byDay[d].sort((a, b) => b.shareCents - a.shareCents);
     return `<tr class="dayrow"><td><b>${fmtDateDow(d)}</b></td><td class="num"><b>${brl(sum(items, x => x.shareCents))}</b></td></tr>` +
