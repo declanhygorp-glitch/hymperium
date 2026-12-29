@@ -1419,6 +1419,8 @@ const sibPills = (l, color) => sibsOf(l).filter(x => x.channel).map(x => " " + c
 const chTag = (l, color) => { if (!l || !l.channel) return ""; const c = color != null ? color : ((typeof empById === "function" && empById(l.empId)) || {}).color;
   return chPill(l.channel, l.icon, c) + (l.sameAs ? "" : sibPills(l, c)); };
 /* canal que caiu: o link fica parado (sem uso, livre) e o dinheiro que ele já ganhou fica no "cofrinho" do funcionário */
+/* o canal estava vivo em pelo menos parte do período escolhido? (caiu depois do início do período) — aí ele aparece normal na lista, com a marca de que caiu */
+const vivoEm = l => !!l && (!l.fallen || !S.start || l.fallen > S.start);
 const fallTag = l => l && l.fallen ? ` <span class="tag fall" title="Canal caiu em ${fmtDate(l.fallen)}. O dinheiro dele fica no cofrinho.">⚠ canal caiu ${fmtDate(l.fallen).slice(0, 5)}</span>` : "";
 const fallMenu = (l, act, attr) => `<button data-act="${act}" ${attr}>${l.fallen ? "Canal voltou" : "Canal caiu"}</button>`;
 const reusedTag = l => { const o = l && l.sameAs && REG.get(l.sameAs); return l && l.sameAs ? ` <span class="tag" title="Mesmo Social Network em outro canal: o valor entra no link original">↺ junto com ${esc(o ? o.name + (o.channel ? " · " + o.channel : "") : "outro link")}</span>` : ""; };
@@ -2425,11 +2427,11 @@ async function viewPainel() {
   const withEarn = S.team.filter(e => byEmp[e.empId]).sort((a, b) => byEmp[b.empId].g - byEmp[a.empId].g);
   const semLanc = S.team.filter(e => !byEmp[e.empId] && e.active !== false);
   const empRows = withEarn.map(e => {
-    const t = byEmp[e.empId], open = S.openEmp.has(e.empId), n = Object.keys(t.links).filter(id => { const l = linkById(id); return l && !l.fallen; }).length;
-    const vivos = Object.entries(t.links).filter(([id]) => { const l = linkById(id); return l && !l.fallen; }), mortos = Object.entries(t.links).filter(([id]) => { const l = linkById(id); return !l || l.fallen; });
+    const t = byEmp[e.empId], open = S.openEmp.has(e.empId), n = Object.keys(t.links).filter(id => vivoEm(linkById(id))).length;
+    const vivos = Object.entries(t.links).filter(([id]) => vivoEm(linkById(id))), mortos = Object.entries(t.links).filter(([id]) => !vivoEm(linkById(id)));
     const cof = mortos.reduce((o, [, p]) => { o.g += p.g; o.t += p.t; o.s += p.s; o.m += p.m; return o; }, blank());
     const sub = vivos.sort((a, b) => b[1].g - a[1].g).map(([id, p]) => { const l = linkById(id);
-      return `<tr class="sub" data-p="${esc(e.empId)}" ${open ? "" : "hidden"}><td>${esc(l.name)} ${chTag(l)}</td>${cells(p)}</tr>`; }).join("")
+      return `<tr class="sub" data-p="${esc(e.empId)}" ${open ? "" : "hidden"}><td>${esc(l.name)} ${chTag(l)}${fallTag(l)}</td>${cells(p)}</tr>`; }).join("")
       + (mortos.length ? `<tr class="sub" data-p="${esc(e.empId)}" ${open ? "" : "hidden"}><td><a href="#" data-act="nav" data-v="cofre">🐷 Cofrinho · ${mortos.length} ${mortos.length === 1 ? "canal caiu" : "canais caíram"}</a></td>${cells(cof)}</tr>` : "");
     const mgr = effMgr(e.empId);
     return `<tr class="emprow${open ? " open" : ""}" data-act="toggleEmpRow" data-u="${esc(e.empId)}" title="Ver os links"><td><span class="chev">▸</span> ${pname(e.name, e.color, true)}${e.active === false ? ` <span class="tag off">inativo</span>` : ""} <span class="cnt">${n} ${n === 1 ? "link" : "links"}${mgr ? ` · gerente ${esc(mgr.name.split(" ")[0])}` : ""}</span></td>${cells(t)}</tr>${sub}`;
@@ -2814,12 +2816,12 @@ async function viewMeus() {
   const dias = Object.keys(byDay).length;
   const ic = l => { const f = l && ytFoto(l.channel, l.icon); return `<div class="ic">${f ? iconImg(f, "") : esc(((l && l.name) || "#").trim().charAt(0).toUpperCase())}</div>`; };
   /* canal caiu (ou link excluído): o que ele rendeu vai para o cofrinho */
-  const caiu = l => !l || !!l.fallen;
+  const caiu = l => !vivoEm(l);
   const ownE = Object.entries(per).sort((a, b) => b[1] - a[1]), teamE = Object.entries(perTeam).sort((a, b) => b[1] - a[1]);
   const cards = ownE.filter(([id]) => !caiu(own(id))).map(([id, v]) => { const l = own(id);
-    return `<div class="card lk">${ic(l)}<div><div class="lkname">${esc(chans({ ...l, empId: me }))}</div><div class="amt">${brl(v)}</div>${fatTxt(id)}</div></div>`; }).join("");
+    return `<div class="card lk">${ic(l)}<div><div class="lkname">${esc(chans({ ...l, empId: me }))}${fallTag(l)}</div><div class="amt">${brl(v)}</div>${fatTxt(id)}</div></div>`; }).join("");
   const tcards = teamE.filter(([id]) => !caiu(tm(id))).map(([id, v]) => { const m = tm(id);
-    return `<div class="card lk">${ic(m)}<div><div class="lkname">${esc(chans(m))} <span class="owner">· ${pname(m.empName, teamColor(m.empId))}</span></div><div class="amt">${brl(v)}</div>${fatTxt(id)}</div></div>`; }).join("");
+    return `<div class="card lk">${ic(m)}<div><div class="lkname">${esc(chans(m))}${fallTag(m)} <span class="owner">· ${pname(m.empName, teamColor(m.empId))}</span></div><div class="amt">${brl(v)}</div>${fatTxt(id)}</div></div>`; }).join("");
   const cofOwn = ownE.filter(([id]) => caiu(own(id))), cofTeam = teamE.filter(([id]) => caiu(tm(id)));
   const cofTot = sum(cofOwn, e => e[1]) + sum(cofTeam, e => e[1]);
   const cofrinho = cofOwn.length || cofTeam.length ? `<a href="#" class="cofre-link" data-act="nav" data-v="cofre">🐷 Cofrinho: <b>${brl(cofTot)}</b> de ${cofOwn.length + cofTeam.length} ${cofOwn.length + cofTeam.length === 1 ? "canal que caiu" : "canais que caíram"} · ver →</a>` : "";
