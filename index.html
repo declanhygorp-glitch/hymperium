@@ -798,6 +798,7 @@ function openForm({ title, text, fields = [], submitLabel = "Salvar", onSubmit, 
         file.value = "";
       };
     }
+    ytAutoFill(d);
     if (onOpen) onOpen(d);
     const btn = $(".primary", form);
     const run = async () => {
@@ -2606,7 +2607,38 @@ async function carregaYtLinks() {
   try { const chs = await api.listYt(S.user.role === "admin" ? null : S.user.empId); S.ytByLink = {}; for (const c of chs) if (c.linkId && !S.ytByLink[c.linkId]) S.ytByLink[c.linkId] = c; } catch (_) { S.ytByLink = S.ytByLink || {}; }
 }
 const ytLinkField = l => ({ name: "ytUrl", label: "Link do canal no YouTube (opcional)", value: l && (S.ytByLink || {})[l.id] ? S.ytByLink[l.id].url : "", required: false,
-  attrs: `placeholder="https://www.youtube.com/@nomedocanal"`, hint: "Se colocar, o canal já entra na Conferir postagem e nos Canais do YouTube. Se esse link for usado em vários canais, pode deixar em branco." });
+  attrs: `placeholder="https://www.youtube.com/@nomedocanal"`, hint: "Cole o link do canal e o nome e a foto aparecem sozinhos. O canal também já entra na Conferir postagem e nos Canais do YouTube." });
+/* colou o link do canal do YouTube no formulário: puxa sozinho o nome e a foto do canal */
+function ytAutoFill(d) {
+  const inp = $("[name=ytUrl]", d); if (!inp) return;
+  const ch = $("[name=channel]", d), ic = $("[name=icon]", d), box = ic && ic.closest(".imgpick");
+  const note = document.createElement("small"); note.style.cssText = "display:block;margin:-4px 0 12px"; (inp.closest("label") || inp).after(note);
+  let last = inp.value.trim(), autoName = "", t;
+  const run = async () => {
+    const u = inp.value.trim(); if (u === last) return; last = u;
+    if (!u) { note.textContent = ""; return; }
+    const p = parseYtUrl(u); if (!p) { note.innerHTML = `<span style="color:#f87171">Não reconheci esse link de canal. Exemplo: https://www.youtube.com/@nomedocanal</span>`; return; }
+    note.textContent = "Buscando o canal no YouTube…";
+    try {
+      const key = await api.getYtKey();
+      if (!key) { note.textContent = "Falta cadastrar a chave da API do YouTube (Conferir postagem → ⚙ API) para puxar nome e foto."; return; }
+      const q = { part: "snippet" }; if (p.id) q.id = p.id; else if (p.handle) q.forHandle = p.handle; else q.forUsername = p.user;
+      const j = await ytGet("channels", q, key), it = j.items && j.items[0];
+      if (inp.value.trim() !== u) return;
+      if (!it) { note.innerHTML = `<span style="color:#f87171">Canal não encontrado. Confira o link.</span>`; return; }
+      const nome = (it.snippet.title || "").trim(), th = it.snippet.thumbnails || {}, foto = (th.medium || th.high || th.default || {}).url || "";
+      if (ch && nome && (!ch.value.trim() || ch.value === autoName)) { ch.value = nome; autoName = nome; }
+      if (box && foto) {
+        const hid = $("input[type=hidden]", box), prev = $(".imgprev", box), clr = $("[data-img-clear]", box);
+        let src = foto; try { const b = await (await fetch(foto, { referrerPolicy: "no-referrer" })).blob(); src = await makeIcon(new File([b], "canal.jpg", { type: b.type || "image/jpeg" })); } catch (_) {}
+        hid.value = src; prev.innerHTML = `<img src="${esc(src)}" alt="" referrerpolicy="no-referrer">`; if (clr) clr.hidden = false;
+      }
+      note.innerHTML = `<span style="color:#4ade80">✓ ${esc(nome)}</span> · nome e foto preenchidos.`;
+    } catch (e) { note.textContent = "Não consegui buscar o canal agora: " + msgErro(e); }
+  };
+  inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(run, 600); });
+  inp.addEventListener("change", run); inp.addEventListener("paste", () => setTimeout(run, 50));
+}
 function ytLinkCheck(d) { const u = (d.ytUrl || "").trim(); if (u && !parseYtUrl(u)) throw new Error("O link do canal do YouTube não parece certo. Exemplo: https://www.youtube.com/@nomedocanal"); return u; }
 /* liga o canal do YouTube ao link e já testa se postou hoje */
 async function ytVincular(linkId, empId, title, url) {
@@ -2635,11 +2667,11 @@ function mgrRow(e, emps) {
   return (sel || eq ? `<div class="mgr-row">${sel}${sel && eq ? " · " : ""}${eq}</div>` : "") + tp + tx;
 }
 const linkFields = (l, forced) => [
+  ytLinkField(l),
   snField(l),
   { name: "channel", label: "Canal", value: l ? l.channel : "", hint: "Ex.: Manusita. O funcionário vai ver: “seu link Social Network 3 do canal Manusita”." },
   { name: "icon", label: "Ícone do canal (opcional)", type: "image", value: l ? l.icon || "" : "" },
   { name: "url", label: "Endereço do Social Network (opcional)", value: l ? l.url : "", required: false },
-  ytLinkField(l),
   forced != null
     ? { name: "percent", label: "% da equipe neste link", value: String(forced).replace(".", ","), attrs: "disabled", hint: `Definida pela % do gerente na equipe (${pct(forced)}). Para mudar, altere a % do gerente no cartão dele.` }
     : { name: "percent", label: "% da equipe neste link", value: l ? String(l.percent).replace(".", ",") : "", attrs: 'inputmode="decimal"', hint: "Sem gerente: é a % do funcionário. Com gerente: é a % do gerente, e ele decide quanto disso repassa ao funcionário. Vale para todo o mês atual." }
@@ -2732,19 +2764,19 @@ function linkData(d, forced) {
 }
 
 const mgrLinkFields = (m, tp) => [
+  ytLinkField(m),
   snField(m),
   { name: "channel", label: "Canal", value: m ? m.channel : "" },
   { name: "icon", label: "Ícone do canal (opcional)", type: "image", value: m ? m.icon || "" : "" },
   { name: "url", label: "Endereço do Social Network (opcional)", value: m ? m.url || "" : "", required: false },
-  ytLinkField(m),
   { name: "empPercent", label: `% que o funcionário recebe (de 0 a ${pct(tp)})`, value: m ? String(m.empPercent || 0).replace(".", ",") : "0", attrs: 'inputmode="decimal"', hint: `Você é dono de ${pct(tp)} do link. O que não for para o funcionário fica com você.` }
 ];
 const ownLinkFields = (l, tp) => [
+  ytLinkField(l),
   snField(l),
   { name: "channel", label: "Canal", value: l ? l.channel : "" },
   { name: "icon", label: "Ícone do canal (opcional)", type: "image", value: l ? l.icon || "" : "" },
-  { name: "url", label: "Endereço do Social Network (opcional)", value: l ? l.url || "" : "", required: false, hint: `Link seu: você recebe ${pct(tp)} do que ele render.` },
-  ytLinkField(l)
+  { name: "url", label: "Endereço do Social Network (opcional)", value: l ? l.url || "" : "", required: false, hint: `Link seu: você recebe ${pct(tp)} do que ele render.` }
 ];
 function ownLinkData(d) {
   if (!d.name.trim()) throw new Error("Informe o nome do link.");
